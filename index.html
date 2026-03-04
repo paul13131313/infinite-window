@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>INFINITE WINDOW</title>
+<meta name="description" content="Windows 98のGDIバグを再現。ウィンドウをドラッグすると残像が消えずに積み重なる。">
+<meta property="og:title" content="INFINITE WINDOW">
+<meta property="og:description" content="Windows 98 GDI Bug Simulator — ドラッグするほど画面が壊れていく">
+<meta property="og:image" content="https://paul13131313.github.io/infinite-window/ogp.png">
+<meta property="og:url" content="https://paul13131313.github.io/infinite-window/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#008080">
+<style>
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: 'Tahoma', 'MS Sans Serif', sans-serif;
+}
+
+body {
+  background: #008080;
+  position: relative;
+}
+
+/* 残像コンテナ */
+#ghost-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Windows 98 ウィンドウ共通スタイル */
+.win98-window {
+  position: absolute;
+  width: 340px;
+  background: #c0c0c0;
+  border-top: 2px solid #ffffff;
+  border-left: 2px solid #ffffff;
+  border-right: 2px solid #808080;
+  border-bottom: 2px solid #808080;
+  box-shadow: inset 1px 1px 0 #dfdfdf, inset -1px -1px 0 #404040;
+  font-size: 12px;
+}
+
+.win98-titlebar {
+  height: 22px;
+  background: linear-gradient(90deg, #000080, #1084d0);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 3px;
+}
+
+.win98-titlebar-text {
+  color: #ffffff;
+  font-weight: bold;
+  font-size: 11px;
+  padding-left: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.win98-titlebar-buttons {
+  display: flex;
+  gap: 2px;
+}
+
+.win98-titlebar-btn {
+  width: 16px;
+  height: 14px;
+  background: #c0c0c0;
+  border-top: 1px solid #ffffff;
+  border-left: 1px solid #ffffff;
+  border-right: 1px solid #808080;
+  border-bottom: 1px solid #808080;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: bold;
+  color: #000000;
+  line-height: 1;
+}
+
+.win98-body {
+  padding: 16px 20px;
+  color: #000000;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* メインウィンドウ（ドラッグ可能） */
+#main-window {
+  z-index: 100;
+  cursor: default;
+}
+
+#main-window .win98-titlebar {
+  cursor: move;
+}
+
+/* タスクバー */
+#taskbar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  background: #c0c0c0;
+  border-top: 2px solid #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  z-index: 9999;
+}
+
+#start-button {
+  height: 22px;
+  padding: 0 6px;
+  background: #c0c0c0;
+  border-top: 2px solid #ffffff;
+  border-left: 2px solid #ffffff;
+  border-right: 2px solid #808080;
+  border-bottom: 2px solid #808080;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: bold;
+  font-size: 11px;
+  cursor: default;
+}
+
+#start-icon {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Windows logo (4 colored squares) */
+.win-logo {
+  display: grid;
+  grid-template-columns: 6px 6px;
+  grid-template-rows: 6px 6px;
+  gap: 1px;
+}
+.win-logo-r { background: #ff0000; }
+.win-logo-g { background: #00aa00; }
+.win-logo-b { background: #0000ff; }
+.win-logo-y { background: #ffff00; }
+
+#taskbar-clock {
+  height: 22px;
+  padding: 0 8px;
+  border-top: 1px solid #808080;
+  border-left: 1px solid #808080;
+  border-right: 1px solid #ffffff;
+  border-bottom: 1px solid #ffffff;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  color: #000000;
+}
+</style>
+</head>
+<body>
+
+<!-- 残像レイヤー -->
+<div id="ghost-layer"></div>
+
+<!-- メインウィンドウ -->
+<div id="main-window" class="win98-window">
+  <div class="win98-titlebar" id="titlebar">
+    <span class="win98-titlebar-text">C:\WINDOWS\system32</span>
+    <div class="win98-titlebar-buttons">
+      <div class="win98-titlebar-btn">─</div>
+      <div class="win98-titlebar-btn">□</div>
+      <div class="win98-titlebar-btn">×</div>
+    </div>
+  </div>
+  <div class="win98-body">
+    このプログラムは不正な操作を<br>
+    行ったため強制終了します。<br>
+    <br>
+    問題が続く場合は窓から<br>
+    投げ捨ててください。
+  </div>
+</div>
+
+<!-- タスクバー -->
+<div id="taskbar">
+  <div id="start-button">
+    <div id="start-icon">
+      <div class="win-logo">
+        <div class="win-logo-r"></div>
+        <div class="win-logo-g"></div>
+        <div class="win-logo-b"></div>
+        <div class="win-logo-y"></div>
+      </div>
+    </div>
+    <span>スタート</span>
+  </div>
+  <div id="taskbar-clock" id="clock"></div>
+</div>
+
+<script>
+(function() {
+  const mainWindow = document.getElementById('main-window');
+  const titlebar = document.getElementById('titlebar');
+  const ghostLayer = document.getElementById('ghost-layer');
+  const clock = document.querySelector('#taskbar-clock');
+
+  // ウィンドウ初期位置（画面中央付近）
+  let winX = Math.floor((window.innerWidth - 340) / 2);
+  let winY = Math.floor((window.innerHeight - 28 - 160) / 2);
+  mainWindow.style.left = winX + 'px';
+  mainWindow.style.top = winY + 'px';
+
+  let isDragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+  let ghostCount = 0;
+  const MAX_GHOSTS = 1000;
+  let lastGhostTime = 0;
+
+  // ドラッグ開始
+  titlebar.addEventListener('mousedown', function(e) {
+    isDragging = true;
+    offsetX = e.clientX - winX;
+    offsetY = e.clientY - winY;
+    e.preventDefault();
+  });
+
+  // タッチ対応
+  titlebar.addEventListener('touchstart', function(e) {
+    isDragging = true;
+    const touch = e.touches[0];
+    offsetX = touch.clientX - winX;
+    offsetY = touch.clientY - winY;
+    e.preventDefault();
+  }, { passive: false });
+
+  // ドラッグ中
+  document.addEventListener('mousemove', function(e) {
+    if (!isDragging) return;
+    handleDrag(e.clientX, e.clientY);
+  });
+
+  document.addEventListener('touchmove', function(e) {
+    if (!isDragging) return;
+    const touch = e.touches[0];
+    handleDrag(touch.clientX, touch.clientY);
+    e.preventDefault();
+  }, { passive: false });
+
+  function handleDrag(clientX, clientY) {
+    const now = performance.now();
+    // 残像を生成（16ms間隔）
+    if (now - lastGhostTime >= 16) {
+      createGhost();
+      lastGhostTime = now;
+    }
+    // メインウィンドウを移動
+    winX = clientX - offsetX;
+    winY = clientY - offsetY;
+    mainWindow.style.left = winX + 'px';
+    mainWindow.style.top = winY + 'px';
+  }
+
+  // ドラッグ終了
+  document.addEventListener('mouseup', function() {
+    isDragging = false;
+  });
+
+  document.addEventListener('touchend', function() {
+    isDragging = false;
+  });
+
+  // 残像を生成
+  function createGhost() {
+    const ghost = mainWindow.cloneNode(true);
+    ghost.removeAttribute('id');
+    ghost.style.pointerEvents = 'none';
+    ghost.style.cursor = 'default';
+    ghost.style.zIndex = ghostCount;
+
+    ghostLayer.appendChild(ghost);
+    ghostCount++;
+
+    // 上限チェック（古いものから削除）
+    if (ghostCount > MAX_GHOSTS) {
+      const first = ghostLayer.firstChild;
+      if (first) {
+        ghostLayer.removeChild(first);
+      }
+    }
+  }
+
+  // 隠しコマンド: Delete / Backspace で全リセット
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      // テキスト入力中は無視
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      ghostLayer.innerHTML = '';
+      ghostCount = 0;
+      e.preventDefault();
+    }
+  });
+
+  // 時計更新
+  function updateClock() {
+    const now = new Date();
+    const h = String(now.getHours()).padStart(2, '0');
+    const m = String(now.getMinutes()).padStart(2, '0');
+    clock.textContent = h + ':' + m;
+  }
+  updateClock();
+  setInterval(updateClock, 10000);
+
+})();
+</script>
+</body>
+</html>
